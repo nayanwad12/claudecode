@@ -1,0 +1,453 @@
+{
+  "name": "IdeaBro.ai Newsletter Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [1],
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Weekly Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300],
+      "notes": "Triggers every Monday at 9:00 AM. Adjust to your preferred schedule."
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "newsletter-trigger",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Manual Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 480],
+      "webhookId": "ideabro-newsletter-webhook",
+      "notes": "Use this endpoint to manually trigger a newsletter send. POST to /webhook/newsletter-trigger"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "merge-check",
+              "leftValue": "={{ $input.all().length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "merge-triggers",
+      "name": "Merge Triggers",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [480, 380]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://ideabro.ai/wp-json/wp/v2/posts",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "per_page",
+              "value": "5"
+            },
+            {
+              "name": "orderby",
+              "value": "date"
+            },
+            {
+              "name": "order",
+              "value": "desc"
+            },
+            {
+              "name": "status",
+              "value": "publish"
+            },
+            {
+              "name": "_fields",
+              "value": "id,title,excerpt,link,date,featured_media,categories"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fetch-latest-posts",
+      "name": "Fetch Latest Blog Posts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 300],
+      "notes": "Fetches the 5 most recent published posts from IdeaBro.ai. Adjust 'per_page' as needed."
+    },
+    {
+      "parameters": {
+        "model": "claude-opus-4-7",
+        "messages": {
+          "values": [
+            {
+              "content": "You are a newsletter writer for IdeaBro.ai — a platform dedicated to helping entrepreneurs and creators turn ideas into reality.\n\nYou will receive a list of recent blog post titles and excerpts. Your job is to write an engaging weekly newsletter that:\n1. Has a catchy subject line\n2. Opens with a warm, personalized greeting\n3. Features a brief \"idea of the week\" insight (2-3 sentences)\n4. Highlights the top 3 articles with a short teaser for each\n5. Ends with a motivational call-to-action\n6. Has a clean HTML format suitable for email\n\nBrand voice: Inspiring, practical, startup-friendly, forward-thinking.\n\nHere are the latest posts from IdeaBro.ai:\n{{ $json.posts }}\n\nReturn a JSON object with:\n- subject: the email subject line\n- preheader: a 80-100 char preview text\n- html_body: the full HTML email body\n- plain_text: a plain text version"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "generate-newsletter-content",
+      "name": "Generate Newsletter with Claude AI",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [960, 300],
+      "credentials": {
+        "anthropicApi": {
+          "id": "anthropic-credentials",
+          "name": "Anthropic API"
+        }
+      },
+      "notes": "Uses Claude AI to generate personalized newsletter content. Requires Anthropic API credentials."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Aggregate all fetched posts into a structured format for the AI\nconst posts = $input.all();\n\nconst formattedPosts = posts.map((item, index) => ({\n  index: index + 1,\n  title: item.json.title?.rendered || 'Untitled',\n  excerpt: item.json.excerpt?.rendered?.replace(/<[^>]*>/g, '').trim().substring(0, 200) || '',\n  link: item.json.link || '',\n  date: item.json.date || ''\n}));\n\nreturn [{\n  json: {\n    posts: JSON.stringify(formattedPosts, null, 2),\n    post_count: formattedPosts.length,\n    generated_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "format-posts",
+      "name": "Format Posts for AI",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [840, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the AI-generated newsletter content\nconst aiResponse = $input.first().json;\nlet content;\n\ntry {\n  // Extract JSON from the AI response text\n  const responseText = aiResponse.content?.[0]?.text || aiResponse.text || JSON.stringify(aiResponse);\n  const jsonMatch = responseText.match(/```json\\n([\\s\\S]*?)\\n```/) || \n                    responseText.match(/\\{[\\s\\S]*\\}/);\n  \n  if (jsonMatch) {\n    content = JSON.parse(jsonMatch[1] || jsonMatch[0]);\n  } else {\n    throw new Error('Could not parse JSON from AI response');\n  }\n} catch (e) {\n  // Fallback content if parsing fails\n  content = {\n    subject: `IdeaBro Weekly: Fresh Ideas for ${new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}`,\n    preheader: 'Your weekly dose of startup inspiration and actionable ideas.',\n    html_body: `<h1>IdeaBro Weekly Newsletter</h1><p>This week's ideas are loading...</p>`,\n    plain_text: 'IdeaBro Weekly Newsletter\\n\\nThis week\\'s ideas are loading...'\n  };\n}\n\nreturn [{\n  json: {\n    ...content,\n    send_date: new Date().toISOString(),\n    campaign_name: `IdeaBro Newsletter - ${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}`\n  }\n}];"
+      },
+      "id": "parse-ai-content",
+      "name": "Parse AI Newsletter Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1200, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "resource": "contact",
+        "limit": 1000,
+        "filters": {
+          "listIds": ["={{ $vars.MAILCHIMP_LIST_ID }}"]
+        },
+        "options": {}
+      },
+      "id": "get-subscribers",
+      "name": "Get Email Subscribers",
+      "type": "n8n-nodes-base.mailchimp",
+      "typeVersion": 1,
+      "position": [1200, 480],
+      "credentials": {
+        "mailchimpApi": {
+          "id": "mailchimp-credentials",
+          "name": "Mailchimp API"
+        }
+      },
+      "notes": "Fetches all active subscribers from your Mailchimp list. Replace with your preferred ESP."
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "resource": "campaign",
+        "name": "={{ $('Parse AI Newsletter Content').item.json.campaign_name }}",
+        "subject": "={{ $('Parse AI Newsletter Content').item.json.subject }}",
+        "previewText": "={{ $('Parse AI Newsletter Content').item.json.preheader }}",
+        "fromName": "IdeaBro.ai",
+        "replyTo": "newsletter@ideabro.ai",
+        "listId": "={{ $vars.MAILCHIMP_LIST_ID }}",
+        "htmlContent": "={{ $('Parse AI Newsletter Content').item.json.html_body }}",
+        "plainTextContent": "={{ $('Parse AI Newsletter Content').item.json.plain_text }}"
+      },
+      "id": "create-campaign",
+      "name": "Create Mailchimp Campaign",
+      "type": "n8n-nodes-base.mailchimp",
+      "typeVersion": 1,
+      "position": [1440, 300],
+      "credentials": {
+        "mailchimpApi": {
+          "id": "mailchimp-credentials",
+          "name": "Mailchimp API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "resource": "campaign",
+        "campaignId": "={{ $json.id }}"
+      },
+      "id": "send-campaign",
+      "name": "Send Newsletter Campaign",
+      "type": "n8n-nodes-base.mailchimp",
+      "typeVersion": 1,
+      "position": [1680, 300],
+      "credentials": {
+        "mailchimpApi": {
+          "id": "mailchimp-credentials",
+          "name": "Mailchimp API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build Slack notification message\nconst campaignData = $('Send Newsletter Campaign').first().json;\nconst contentData = $('Parse AI Newsletter Content').first().json;\nconst subscriberCount = $('Get Email Subscribers').all().length;\n\nreturn [{\n  json: {\n    slack_message: {\n      blocks: [\n        {\n          type: 'header',\n          text: {\n            type: 'plain_text',\n            text: '📧 IdeaBro Newsletter Sent Successfully!',\n            emoji: true\n          }\n        },\n        {\n          type: 'section',\n          fields: [\n            {\n              type: 'mrkdwn',\n              text: `*Subject:*\\n${contentData.subject}`\n            },\n            {\n              type: 'mrkdwn',\n              text: `*Recipients:*\\n${subscriberCount} subscribers`\n            },\n            {\n              type: 'mrkdwn',\n              text: `*Campaign:*\\n${contentData.campaign_name}`\n            },\n            {\n              type: 'mrkdwn',\n              text: `*Sent At:*\\n${new Date().toLocaleString('en-US', { timeZone: 'UTC' })} UTC`\n            }\n          ]\n        },\n        {\n          type: 'section',\n          text: {\n            type: 'mrkdwn',\n            text: `*Preview:* ${contentData.preheader}`\n          }\n        }\n      ]\n    }\n  }\n}];"
+      },
+      "id": "build-slack-notification",
+      "name": "Build Success Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1920, 300]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $vars.SLACK_CHANNEL_ID }}",
+          "mode": "id"
+        },
+        "blocksUi": "={{ JSON.stringify($json.slack_message.blocks) }}",
+        "otherOptions": {}
+      },
+      "id": "send-slack-notification",
+      "name": "Send Slack Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [2160, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-credentials",
+          "name": "Slack API"
+        }
+      },
+      "notes": "Sends a success notification to your Slack channel. Set SLACK_CHANNEL_ID variable."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: true, message: 'Newsletter triggered successfully', campaign: $('Send Newsletter Campaign').first().json.id }) }}"
+      },
+      "id": "webhook-response",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2160, 480]
+    },
+    {
+      "parameters": {
+        "amount": 1,
+        "unit": "days",
+        "options": {}
+      },
+      "id": "error-wait",
+      "name": "Wait Before Retry",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [1440, 520],
+      "notes": "Waits 1 hour before retry on error"
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@ideabro.ai",
+        "toEmail": "={{ $vars.ADMIN_EMAIL }}",
+        "subject": "⚠️ IdeaBro Newsletter Automation Error",
+        "emailType": "html",
+        "message": "<h2>Newsletter Automation Failed</h2><p><strong>Time:</strong> {{ $now.toISO() }}</p><p><strong>Error:</strong> {{ $json.error?.message || 'Unknown error occurred' }}</p><p><strong>Workflow:</strong> IdeaBro Newsletter Automation</p><p>Please check the n8n execution logs for more details.</p><hr><p><em>IdeaBro.ai Automation System</em></p>",
+        "options": {}
+      },
+      "id": "error-notification",
+      "name": "Send Error Alert Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1680, 520],
+      "credentials": {
+        "smtp": {
+          "id": "smtp-credentials",
+          "name": "SMTP Email"
+        }
+      },
+      "notes": "Sends error alert to admin. Set ADMIN_EMAIL variable."
+    }
+  ],
+  "connections": {
+    "Weekly Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Merge Triggers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Merge Triggers",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Triggers": {
+      "main": [
+        [
+          {
+            "node": "Fetch Latest Blog Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Latest Blog Posts": {
+      "main": [
+        [
+          {
+            "node": "Format Posts for AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Posts for AI": {
+      "main": [
+        [
+          {
+            "node": "Generate Newsletter with Claude AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Newsletter with Claude AI": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Newsletter Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Newsletter Content": {
+      "main": [
+        [
+          {
+            "node": "Create Mailchimp Campaign",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Email Subscribers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Mailchimp Campaign": {
+      "main": [
+        [
+          {
+            "node": "Send Newsletter Campaign",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Newsletter Campaign": {
+      "main": [
+        [
+          {
+            "node": "Build Success Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Success Notification": {
+      "main": [
+        [
+          {
+            "node": "Send Slack Notification",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2026-05-03T00:00:00.000Z",
+      "updatedAt": "2026-05-03T00:00:00.000Z",
+      "id": "newsletter-tag",
+      "name": "newsletter"
+    },
+    {
+      "createdAt": "2026-05-03T00:00:00.000Z",
+      "updatedAt": "2026-05-03T00:00:00.000Z",
+      "id": "ideabro-tag",
+      "name": "ideabro.ai"
+    },
+    {
+      "createdAt": "2026-05-03T00:00:00.000Z",
+      "updatedAt": "2026-05-03T00:00:00.000Z",
+      "id": "automation-tag",
+      "name": "automation"
+    }
+  ],
+  "triggerCount": 2,
+  "updatedAt": "2026-05-03T00:00:00.000Z",
+  "versionId": "1.0.0"
+}
