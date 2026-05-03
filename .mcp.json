@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "n8n-mcp": {
+      "type": "http",
+      "url": "https://aadyam.app.n8n.cloud/mcp-server/http",
+      "headers": {
+        "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJlZDQ5ZGYxZi05OWZmLTRkMmMtYTE2Ny1kMGYwNmM3Yzg1YjgiLCJpc3MiOiJuOG4iLCJhdWQiOiJtY3Atc2VydmVyLWFwaSIsImp0aSI6ImQ1MTU2MjcyLTNlMTEtNDA1Zi05ZjNkLWRmOTM0ODZkZjA3YyIsImlhdCI6MTc3NzgyMDY0OH0.R-H3AjB5QiFmRyvpRTFAV3qvAQprz3HiPtkc-1Mgjz8"
+      }
+    }
+  }
+}
